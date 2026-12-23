@@ -816,6 +816,30 @@ def test_url_invalid_ipv4():
     assert str(exc.value) == "Invalid IPv4 address: '999.999.999.999'"
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "2130706433",
+        "0x7f000001",
+        "017700000001",
+        "127.1",
+        "0177.0.0.1",
+        "0x7f.0.0.1",
+        "127.0.0.1.",
+    ],
+)
+def test_url_non_dotted_ipv4_is_normalized(host):
+    url = httpx.URL(f"http://{host}:9001/")
+    assert url.host == "127.0.0.1"
+    assert url.netloc == b"127.0.0.1:9001"
+
+
+@pytest.mark.parametrize("host", ["0x7f.0.0.0x7g", "192.168.257.com", "256.com"])
+def test_url_ipv4_like_reg_names_are_not_normalized(host):
+    url = httpx.URL(f"http://{host}/")
+    assert url.host == host.lower()
+
+
 # Tests for IPv6 hostname support.
 
 

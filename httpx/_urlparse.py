@@ -149,9 +149,8 @@ COMPONENT_REGEX = {
 }
 
 
-# We use these simple regexs as a first pass before handing off to
-# the stdlib 'ipaddress' module for IP address validation.
-IPv4_STYLE_HOSTNAME = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
+# We use this simple regex as a first pass before handing off to
+# the stdlib 'ipaddress' module for IPv6 address validation.
 IPv6_STYLE_HOSTNAME = re.compile(r"^\[.*\]$")
 
 
@@ -345,21 +344,86 @@ def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
     )
 
 
+def parse_ipv4_number(part: str) -> int | None:
+    # From https://url.spec.whatwg.org/#concept-ipv4-number-parser
+    if not part:
+        return None
+
+    base = 10
+    if len(part) >= 2 and part[:2].lower() == "0x":
+        part = part[2:]
+        base = 16
+    elif len(part) >= 2 and part[0] == "0":
+        part = part[1:]
+        base = 8
+
+    if not part:
+        return 0
+
+    valid_digits = "0123456789abcdef"[:base]
+    if any(char.lower() not in valid_digits for char in part):
+        return None
+    return int(part, base)
+
+
+def is_ipv4_host(host: str) -> bool:
+    # From https://url.spec.whatwg.org/#ends-in-a-number-checker
+    parts = host.split(".")
+    if parts[-1] == "":
+        if len(parts) == 1:
+            return False
+        parts.pop()
+
+    last = parts[-1]
+    if last.isascii() and last.isdigit():
+        return True
+    return parse_ipv4_number(last) is not None
+
+
+def parse_ipv4(host: str) -> str | None:
+    # From https://url.spec.whatwg.org/#concept-ipv4-parser
+    parts = host.split(".")
+    if parts[-1] == "":
+        if len(parts) == 1:
+            return None
+        parts.pop()
+
+    if len(parts) > 4:
+        return None
+
+    numbers: list[int] = []
+    for part in parts:
+        number = parse_ipv4_number(part)
+        if number is None:
+            return None
+        numbers.append(number)
+
+    if any(number > 255 for number in numbers[:-1]):
+        return None
+
+    last = numbers[-1]
+    if last >= 256 ** (5 - len(numbers)):
+        return None
+
+    value = last
+    for index, number in enumerate(numbers[:-1]):
+        value += number * 256 ** (3 - index)
+    return str(ipaddress.IPv4Address(value))
+
+
 def encode_host(host: str) -> str:
     if not host:
         return ""
 
-    elif IPv4_STYLE_HOSTNAME.match(host):
-        # Validate IPv4 hostnames like #.#.#.#
+    elif is_ipv4_host(host):
+        # Validate and normalize IPv4 hostnames, including decimal, octal,
+        # hexadecimal, and shortened forms.
         #
-        # From https://datatracker.ietf.org/doc/html/rfc3986/#section-3.2.2
-        #
-        # IPv4address = dec-octet "." dec-octet "." dec-octet "." dec-octet
-        try:
-            ipaddress.IPv4Address(host)
-        except ipaddress.AddressValueError:
+        # From https://url.spec.whatwg.org/#concept-ipv4-parser
+        parsed_ipv4 = parse_ipv4(host)
+        if parsed_ipv4 is None:
             raise InvalidURL(f"Invalid IPv4 address: {host!r}")
-        return host
+        return parsed_ipv4
 
     elif IPv6_STYLE_HOSTNAME.match(host):
         # Validate IPv6 hostnames like [...]
